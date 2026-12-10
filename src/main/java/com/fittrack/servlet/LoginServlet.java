@@ -1,6 +1,7 @@
 package com.fittrack.servlet;
 
 import com.fittrack.exception.AuthenticationException;
+import com.fittrack.exception.DatabaseException;
 import com.fittrack.exception.ValidationException;
 import com.fittrack.model.User;
 import com.fittrack.service.UserService;
@@ -56,8 +57,15 @@ public class LoginServlet extends HttpServlet {
             request.setAttribute("errorMessage", e.getMessage());
             request.setAttribute("email", email);
             request.getRequestDispatcher("/login.jsp").forward(request, response);
+        } catch (DatabaseException e) {
+            System.err.println("[LoginServlet] Database error during sign-in: " + e.getMessage());
+            request.setAttribute("errorMessage", "Unable to connect to the service right now. Please try again shortly.");
+            request.setAttribute("email", email);
+            request.getRequestDispatcher("/login.jsp").forward(request, response);
         } catch (Exception e) {
-            request.setAttribute("errorMessage", "An unexpected error occurred: " + e.getMessage());
+            System.err.println("[LoginServlet] Unexpected error during sign-in: " + e.getMessage());
+            request.setAttribute("errorMessage", "An unexpected error occurred while signing in. Please try again.");
+            request.setAttribute("email", email);
             request.getRequestDispatcher("/login.jsp").forward(request, response);
         }
     }

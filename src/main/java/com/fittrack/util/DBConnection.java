@@ -21,11 +21,7 @@ import java.util.Properties;
  */
 public class DBConnection {
 
-    public static final String DEFAULT_DB_URL = 
-            "jdbc:postgresql://aws-0-ap-south-1.pooler.supabase.com:5432/postgres?sslmode=require";
-    public static final String DEFAULT_DB_USER = "postgres.kclihlnwczjifrmakfsp";
     public static final String DEFAULT_DB_DRIVER = "org.postgresql.Driver";
-    private static final String LEGACY_DIRECT_HOST = "db.kclihlnwczjifrmakfsp.supabase.co";
     private static final String PLACEHOLDER_PASSWORD = "your_database_password_here";
 
     private static String dbUrl;
@@ -43,36 +39,19 @@ public class DBConnection {
 
     /**
      * Loads database configuration safely from environment variables,
-     * system properties, classpath resources, or filesystem (db.properties).
+     * system properties, local .env (dev only), or db.properties.
      */
     public static synchronized void loadConfiguration() {
         Properties props = loadPropertiesFromAllSources();
 
-        // Priority 1: Environment Variables (DB_DRIVER, DB_URL, DB_USER, DB_PASSWORD)
-        // Priority 2: System Properties (-Ddb.url, -Ddb.username, -Ddb.password, -DDB_URL, etc.)
-        // Priority 3: Classpath or filesystem db.properties (db.url, db.username, db.password)
-        // Priority 4: Sensible defaults (Supabase IPv4 Session Pooler)
         dbDriver = getSetting("DB_DRIVER", "db.driver", props, DEFAULT_DB_DRIVER);
-        dbUrl = getSetting("DB_URL", "db.url", props, DEFAULT_DB_URL);
-        dbUser = getSetting("DB_USER", "db.username", props, DEFAULT_DB_USER);
-        dbPassword = getSetting("DB_PASSWORD", "db.password", props, "");
+        dbUrl = sanitizeConfiguredValue(getSetting("DB_URL", "db.url", props, ""));
+        dbUser = sanitizeConfiguredValue(getSetting("DB_USER", "db.username", props, ""));
+        dbPassword = sanitizeConfiguredValue(getSetting("DB_PASSWORD", "db.password", props, ""));
 
-        // Guard against legacy direct Supabase host (unreachable on IPv4 networks)
-        if (dbUrl != null && dbUrl.contains(LEGACY_DIRECT_HOST)) {
-            String envUrl = System.getenv("DB_URL");
-            if (envUrl == null || envUrl.trim().isEmpty()) {
-                System.out.println("[FitTrack DB] Notice: Detected legacy direct host " + LEGACY_DIRECT_HOST 
-                        + ". Automatically redirecting runtime to Supabase IPv4 Session Pooler.");
-                dbUrl = DEFAULT_DB_URL;
-                if ("postgres".equals(dbUser)) {
-                    dbUser = DEFAULT_DB_USER;
-                }
-            }
-        }
-
-        // Filter out placeholder password
-        if (PLACEHOLDER_PASSWORD.equals(dbPassword)) {
-            dbPassword = "";
+        applyParsedUrlCredentialsIfUnset(dbUrl);
+        if (dbUrl != null && !dbUrl.isEmpty()) {
+            dbUrl = normalizeJdbcUrl(dbUrl);
         }
 
         try {
@@ -95,8 +74,7 @@ public class DBConnection {
     }
 
     /**
-     * Comprehensive loader searching for db.properties across classloaders,
-     * filesystem paths (for dev/embedded servers), and optional local .env.
+     * Searches for db.properties across classloaders, filesystem paths, and optional local .env.
      */
     private static Properties loadPropertiesFromAllSources() {
         Properties props = new Properties();
@@ -158,7 +136,7 @@ public class DBConnection {
             }
         }
 
-        // Source 5: Local .env file (if present)
+        // Source 5: Local .env file (if present, overrides placeholder values in db.properties)
         java.io.File envFile = new java.io.File(".env");
         if (!envFile.exists() || !envFile.isFile()) {
             envFile = new java.io.File("../.env");
@@ -178,19 +156,16 @@ public class DBConnection {
                             v = v.substring(1, v.length() - 1);
                         }
                         if ("DB_PASSWORD".equalsIgnoreCase(k) || "db.password".equalsIgnoreCase(k)) {
-                            String curr = props.getProperty("db.password");
-                            if (curr == null || curr.trim().isEmpty() || PLACEHOLDER_PASSWORD.equals(curr.trim())) {
+                            if (isPlaceholder(props.getProperty("db.password")) && !isPlaceholder(v)) {
                                 props.setProperty("db.password", v);
                             }
                         } else if ("DB_URL".equalsIgnoreCase(k) || "db.url".equalsIgnoreCase(k)) {
-                            String curr = props.getProperty("db.url");
-                            if (curr == null || curr.trim().isEmpty() || curr.contains("YOUR_") || curr.contains("<YOUR_")) {
+                            if (isPlaceholder(props.getProperty("db.url")) && !isPlaceholder(v)) {
                                 props.setProperty("db.url", v);
                             }
-                        } else if ("DB_USER".equalsIgnoreCase(k) || "DB_USERNAME".equalsIgnoreCase(k) 
+                        } else if ("DB_USER".equalsIgnoreCase(k) || "DB_USERNAME".equalsIgnoreCase(k)
                                 || "db.username".equalsIgnoreCase(k) || "db.user".equalsIgnoreCase(k)) {
-                            String curr = props.getProperty("db.username");
-                            if (curr == null || curr.trim().isEmpty() || curr.contains("YOUR_") || curr.contains("<YOUR_")) {
+                            if (isPlaceholder(props.getProperty("db.username")) && !isPlaceholder(v)) {
                                 props.setProperty("db.username", v);
                             }
                         } else if ("DB_DRIVER".equalsIgnoreCase(k) || "db.driver".equalsIgnoreCase(k)) {
@@ -206,132 +181,214 @@ public class DBConnection {
     }
 
     private static boolean hasValidPassword(Properties props) {
-        String p = props.getProperty("db.password");
-        return p != null && !p.trim().isEmpty() && !PLACEHOLDER_PASSWORD.equals(p.trim());
+        return !isPlaceholder(props.getProperty("db.password"));
+    }
+
+    public static boolean isPlaceholder(String val) {
+        if (val == null || val.trim().isEmpty()) {
+            return true;
+        }
+        String trimmed = val.trim();
+        return PLACEHOLDER_PASSWORD.equals(trimmed)
+                || trimmed.contains("<YOUR_")
+                || trimmed.contains("YOUR_");
+    }
+
+    private static String sanitizeConfiguredValue(String val) {
+        return isPlaceholder(val) ? "" : val.trim();
     }
 
     private static void mergeProperties(Properties target, Properties source) {
         for (String name : source.stringPropertyNames()) {
             String val = source.getProperty(name);
-            if (val != null && !val.trim().isEmpty()) {
+            if (!isPlaceholder(val)) {
                 String existing = target.getProperty(name);
-                if (existing == null || existing.trim().isEmpty() || PLACEHOLDER_PASSWORD.equals(existing.trim())) {
+                if (isPlaceholder(existing)) {
                     target.setProperty(name, val);
                 }
             }
         }
     }
 
-    private static String normalizeJdbcUrl(String url) {
+    /**
+     * Extracts user/password from a postgres:// or postgresql:// URI if DB_USER/DB_PASSWORD
+     * were not explicitly provided, without mutating explicitly configured credentials.
+     */
+    private static void applyParsedUrlCredentialsIfUnset(String rawUrl) {
+        if (rawUrl == null || rawUrl.isEmpty()) {
+            return;
+        }
+        String candidate = rawUrl.trim();
+        if (candidate.startsWith("jdbc:postgresql://")) {
+            candidate = "postgresql://" + candidate.substring("jdbc:postgresql://".length());
+        } else if (candidate.startsWith("postgres://")) {
+            candidate = "postgresql://" + candidate.substring("postgres://".length());
+        } else if (!candidate.startsWith("postgresql://")) {
+            return;
+        }
+
+        try {
+            java.net.URI uri = java.net.URI.create(candidate);
+            String userInfo = uri.getRawUserInfo();
+            if (userInfo != null && !userInfo.isEmpty()) {
+                int colonIdx = userInfo.indexOf(':');
+                String parsedUser = (colonIdx >= 0) ? userInfo.substring(0, colonIdx) : userInfo;
+                String parsedPass = (colonIdx >= 0) ? userInfo.substring(colonIdx + 1) : "";
+
+                parsedUser = java.net.URLDecoder.decode(parsedUser, java.nio.charset.StandardCharsets.UTF_8);
+                parsedPass = java.net.URLDecoder.decode(parsedPass, java.nio.charset.StandardCharsets.UTF_8);
+
+                if (isPlaceholder(dbUser) && !isPlaceholder(parsedUser)) {
+                    dbUser = parsedUser;
+                }
+                if (isPlaceholder(dbPassword) && !isPlaceholder(parsedPass)) {
+                    dbPassword = parsedPass;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    /**
+     * Normalizes PostgreSQL connection URLs for pure JDBC on Supabase & Render:
+     * - Converts postgres:// or postgresql:// URIs to jdbc:postgresql:// (stripping embedded userinfo)
+     * - Enforces sslmode=require for Supabase hosts if missing
+     * - Appends prepareThreshold=0 when using Supabase Transaction Pooler (:6543)
+     */
+    public static String normalizeJdbcUrl(String url) {
         if (url == null || url.trim().isEmpty()) {
             return url;
         }
         String trimmed = url.trim();
-        if (trimmed.startsWith("postgres://")) {
-            return "jdbc:postgresql://" + trimmed.substring("postgres://".length());
+        String uriCandidate = trimmed;
+        if (uriCandidate.startsWith("jdbc:postgresql://")) {
+            uriCandidate = "postgresql://" + uriCandidate.substring("jdbc:postgresql://".length());
+        } else if (uriCandidate.startsWith("postgres://")) {
+            uriCandidate = "postgresql://" + uriCandidate.substring("postgres://".length());
+        } else if (!uriCandidate.startsWith("postgresql://")) {
+            return trimmed;
         }
-        if (trimmed.startsWith("postgresql://") && !trimmed.startsWith("jdbc:postgresql://")) {
-            return "jdbc:" + trimmed;
+
+        String normalized = trimmed;
+        try {
+            java.net.URI uri = java.net.URI.create(uriCandidate);
+            if (uri.getHost() != null) {
+                StringBuilder sb = new StringBuilder("jdbc:postgresql://").append(uri.getHost());
+                if (uri.getPort() > 0) {
+                    sb.append(':').append(uri.getPort());
+                }
+                String path = uri.getRawPath();
+                sb.append((path != null && !path.isEmpty()) ? path : "/postgres");
+                String query = uri.getRawQuery();
+                if (query != null && !query.isEmpty()) {
+                    sb.append('?').append(query);
+                }
+                normalized = sb.toString();
+            }
+        } catch (Exception ignored) {
+            if (trimmed.startsWith("postgres://")) {
+                normalized = "jdbc:postgresql://" + trimmed.substring("postgres://".length());
+            } else if (trimmed.startsWith("postgresql://")) {
+                normalized = "jdbc:" + trimmed;
+            }
         }
-        return trimmed;
+
+        String lower = normalized.toLowerCase();
+        boolean isSupabase = lower.contains("supabase.com") || lower.contains("supabase.co");
+        if (isSupabase && !lower.contains("sslmode=")) {
+            normalized += (normalized.contains("?") ? "&" : "?") + "sslmode=require";
+        }
+        if (lower.contains("pooler.supabase.com:6543") && !lower.contains("preparethreshold=")) {
+            normalized += (normalized.contains("?") ? "&" : "?") + "prepareThreshold=0";
+        }
+        return normalized;
     }
 
     private static String getSetting(String envKey, String propKey, Properties props, String defaultValue) {
-        // Priority 1: Environment Variable (supports DB_* and DATABASE_* conventions on Render/cloud)
+        // Priority 1: Environment Variable (Render / Docker / OS environment)
+        String val = readEnvSetting(envKey);
+        if (!isPlaceholder(val)) {
+            return val.trim();
+        }
+        // Priority 2: JVM System Property (-Ddb.url or -DDB_URL)
+        val = System.getProperty(propKey);
+        if (!isPlaceholder(val)) {
+            return val.trim();
+        }
+        val = System.getProperty(envKey);
+        if (!isPlaceholder(val)) {
+            return val.trim();
+        }
+        // Priority 3: Local .env / db.properties
+        val = props.getProperty(propKey);
+        if (!isPlaceholder(val)) {
+            return val.trim();
+        }
+        val = props.getProperty(envKey);
+        if (!isPlaceholder(val)) {
+            return val.trim();
+        }
+        return defaultValue;
+    }
+
+    private static String readEnvSetting(String envKey) {
         String val = System.getenv(envKey);
-        if (val == null || val.trim().isEmpty()) {
+        if (isPlaceholder(val)) {
             if ("DB_URL".equals(envKey)) {
                 val = System.getenv("DATABASE_URL");
             } else if ("DB_USER".equals(envKey)) {
                 val = System.getenv("DATABASE_USER");
-                if (val == null || val.trim().isEmpty()) {
+                if (isPlaceholder(val)) {
                     val = System.getenv("DB_USERNAME");
                 }
             } else if ("DB_PASSWORD".equals(envKey)) {
                 val = System.getenv("DATABASE_PASSWORD");
             }
         }
-        if (val != null && !val.trim().isEmpty()) {
-            if ("DB_URL".equals(envKey)) {
-                return normalizeJdbcUrl(val.trim());
-            }
-            return val.trim();
-        }
-        // Priority 2: System Property (propKey e.g. -Ddb.url or envKey e.g. -DDB_URL)
-        val = System.getProperty(propKey);
-        if (val != null && !val.trim().isEmpty()) {
-            return val.trim();
-        }
-        val = System.getProperty(envKey);
-        if (val != null && !val.trim().isEmpty()) {
-            return val.trim();
-        }
-        // Priority 3: Properties file (propKey e.g. db.url or envKey e.g. DB_URL)
-        val = props.getProperty(propKey);
-        if (val != null && !val.trim().isEmpty()) {
-            return val.trim();
-        }
-        val = props.getProperty(envKey);
-        if (val != null && !val.trim().isEmpty()) {
-            return val.trim();
-        }
-        // Priority 4: Default Value
-        return defaultValue;
+        return val;
     }
 
     /**
-     * Resolves the active password and settings at connection time.
-     * Allows dynamic configuration even if environment variables or system properties
-     * were set after initial class loading (common in Tomcat runtimes).
+     * Resolves active credentials at runtime, prioritizing environment variables
+     * and system properties so Render/Tomcat runtime changes always take effect.
      */
     private static synchronized void resolveRuntimeCredentials() {
-        if (dbPassword == null || dbPassword.isEmpty() || PLACEHOLDER_PASSWORD.equals(dbPassword)) {
-            String runtimePass = System.getenv("DB_PASSWORD");
-            if (runtimePass == null || runtimePass.trim().isEmpty()) {
-                runtimePass = System.getenv("DATABASE_PASSWORD");
-            }
-            if (runtimePass != null && !runtimePass.trim().isEmpty()) {
-                dbPassword = runtimePass.trim();
-            } else {
-                String sysPass = System.getProperty("db.password");
-                if (sysPass == null || sysPass.trim().isEmpty()) {
-                    sysPass = System.getProperty("DB_PASSWORD");
-                }
-                if (sysPass == null || sysPass.trim().isEmpty()) {
-                    sysPass = System.getProperty("DATABASE_PASSWORD");
-                }
-                if (sysPass != null && !sysPass.trim().isEmpty()) {
-                    dbPassword = sysPass.trim();
-                } else {
-                    // Re-scan from properties and filesystem dynamically
-                    Properties freshProps = loadPropertiesFromAllSources();
-                    String propPass = freshProps.getProperty("db.password");
-                    if (propPass != null && !propPass.trim().isEmpty() && !PLACEHOLDER_PASSWORD.equals(propPass.trim())) {
-                        dbPassword = propPass.trim();
-                    }
-                }
-            }
+        String envUrl = readEnvSetting("DB_URL");
+        String envUser = readEnvSetting("DB_USER");
+        String envPass = readEnvSetting("DB_PASSWORD");
+
+        if (!isPlaceholder(envUrl)) {
+            applyParsedUrlCredentialsIfUnset(envUrl);
+            dbUrl = normalizeJdbcUrl(envUrl);
+        }
+        if (!isPlaceholder(envUser)) {
+            dbUser = envUser.trim();
+        }
+        if (!isPlaceholder(envPass)) {
+            dbPassword = envPass.trim();
         }
 
-        if (dbUrl == null || dbUrl.isEmpty() || dbUrl.contains(LEGACY_DIRECT_HOST)) {
-            String runtimeUrl = System.getenv("DB_URL");
-            if (runtimeUrl == null || runtimeUrl.trim().isEmpty()) {
-                runtimeUrl = System.getenv("DATABASE_URL");
+        if (isPlaceholder(dbUrl) || isPlaceholder(dbUser) || isPlaceholder(dbPassword)) {
+            Properties freshProps = loadPropertiesFromAllSources();
+            if (isPlaceholder(dbUrl)) {
+                String pUrl = getSetting("DB_URL", "db.url", freshProps, "");
+                if (!isPlaceholder(pUrl)) {
+                    applyParsedUrlCredentialsIfUnset(pUrl);
+                    dbUrl = normalizeJdbcUrl(pUrl);
+                }
             }
-            dbUrl = (runtimeUrl != null && !runtimeUrl.trim().isEmpty()) ? normalizeJdbcUrl(runtimeUrl.trim()) : DEFAULT_DB_URL;
-        } else {
-            dbUrl = normalizeJdbcUrl(dbUrl);
-        }
-
-        if (dbUser == null || dbUser.isEmpty() || "postgres".equals(dbUser)) {
-            String runtimeUser = System.getenv("DB_USER");
-            if (runtimeUser == null || runtimeUser.trim().isEmpty()) {
-                runtimeUser = System.getenv("DATABASE_USER");
+            if (isPlaceholder(dbUser)) {
+                String pUser = getSetting("DB_USER", "db.username", freshProps, "");
+                if (!isPlaceholder(pUser)) {
+                    dbUser = pUser.trim();
+                }
             }
-            if (runtimeUser == null || runtimeUser.trim().isEmpty()) {
-                runtimeUser = System.getenv("DB_USERNAME");
+            if (isPlaceholder(dbPassword)) {
+                String pPass = getSetting("DB_PASSWORD", "db.password", freshProps, "");
+                if (!isPlaceholder(pPass)) {
+                    dbPassword = pPass.trim();
+                }
             }
-            dbUser = (runtimeUser != null && !runtimeUser.trim().isEmpty()) ? runtimeUser.trim() : DEFAULT_DB_USER;
         }
     }
 
@@ -340,23 +397,30 @@ public class DBConnection {
     // ==========================================================
     private static int maxPoolSize = 10;
     private static int poolTimeoutMs = 5000;
-    private static final java.util.concurrent.BlockingQueue<Connection> idlePool = 
+    private static final java.util.concurrent.BlockingQueue<Connection> idlePool =
             new java.util.concurrent.LinkedBlockingQueue<>();
-    private static final java.util.concurrent.atomic.AtomicInteger activeConnectionCount = 
+    private static final java.util.concurrent.atomic.AtomicInteger activeConnectionCount =
             new java.util.concurrent.atomic.AtomicInteger(0);
     private static volatile boolean poolPrewarmed = false;
 
     /**
      * Obtains an active JDBC Connection from the managed Pure JDBC connection pool.
-     * Reuses existing physical connections to eliminate SSL/TLS handshake delays.
      *
      * @return java.sql.Connection
-     * @throws DatabaseException if connection fails or password is missing
+     * @throws DatabaseException if configuration is missing or connection fails
      */
     public static Connection getConnection() {
         resolveRuntimeCredentials();
 
-        if (dbPassword == null || dbPassword.isEmpty() || PLACEHOLDER_PASSWORD.equals(dbPassword)) {
+        if (isPlaceholder(dbUrl)) {
+            throw new DatabaseException("Database connection URL is not configured. "
+                    + "Please set the DB_URL environment variable (or db.url in db.properties).");
+        }
+        if (isPlaceholder(dbUser)) {
+            throw new DatabaseException("Database username is not configured. "
+                    + "Please set the DB_USER environment variable (or db.username in db.properties).");
+        }
+        if (isPlaceholder(dbPassword)) {
             throw new DatabaseException("Supabase database password is not configured. "
                     + "Please set the DB_PASSWORD environment variable (or Tomcat bin/setenv.bat / db.properties).");
         }
@@ -370,7 +434,6 @@ public class DBConnection {
         long deadline = System.currentTimeMillis() + poolTimeoutMs;
 
         while (System.currentTimeMillis() <= deadline) {
-            // 1. Try to take an idle connection from the pool
             Connection physical = idlePool.poll();
             if (physical != null) {
                 if (isConnectionAlive(physical)) {
@@ -382,7 +445,6 @@ public class DBConnection {
                 }
             }
 
-            // 2. Pool empty: check if we can create a new physical connection up to maxPoolSize
             int current = activeConnectionCount.get();
             if (current < maxPoolSize) {
                 if (activeConnectionCount.compareAndSet(current, current + 1)) {
@@ -390,14 +452,13 @@ public class DBConnection {
                         return createPhysicalConnection();
                     } catch (SQLException e) {
                         activeConnectionCount.decrementAndGet();
-                        throw new DatabaseException("Failed to establish database connection to: " + dbUrl + 
-                                " (User: " + dbUser + "). Verify Supabase credentials and network access: " + e.getMessage(), e);
+                        logSanitizedSqlFailure(e);
+                        throw new DatabaseException(buildSafeErrorMessage(e), e);
                     }
                 }
-                continue; // CAS lost race, retry loop
+                continue;
             }
 
-            // 3. Pool is at capacity: wait for an available connection up to remaining time
             long waitMs = Math.max(10, deadline - System.currentTimeMillis());
             try {
                 physical = idlePool.poll(waitMs, java.util.concurrent.TimeUnit.MILLISECONDS);
@@ -415,12 +476,57 @@ public class DBConnection {
             }
         }
 
-        throw new DatabaseException("Database connection pool exhausted (maxActive=" + maxPoolSize 
-                + "). Timed out waiting for available connection after " + poolTimeoutMs + "ms.");
+        throw new DatabaseException("Database connection pool is busy. Please try again shortly.");
     }
 
     private static Connection createPhysicalConnection() throws SQLException {
         return DriverManager.getConnection(dbUrl, dbUser, dbPassword);
+    }
+
+    private static void logSanitizedSqlFailure(SQLException e) {
+        String host = extractHostAndPort(dbUrl);
+        String msg = e.getMessage() != null ? e.getMessage() : "Unknown SQL error";
+        System.err.println("[FitTrack DB] Connection failure [host=" + host
+                + ", sqlState=" + e.getSQLState() + "]: " + msg);
+        if (msg.contains("ENOTFOUND") || msg.contains("tenant/user")) {
+            System.err.println("[FitTrack DB] Hint: Verify your Supabase Project Reference in DB_USER "
+                    + "(format: postgres.<PROJECT_REF>), verify the Session Pooler host/region in DB_URL, "
+                    + "and confirm the project is active (not paused) in Supabase.");
+        } else if (msg.contains("Network is unreachable") || msg.contains("UnknownHostException")) {
+            System.err.println("[FitTrack DB] Hint: Render requires an IPv4-compatible Supabase Session Pooler "
+                    + "URL (port 5432) rather than the IPv6-only direct host (db.<ref>.supabase.co).");
+        }
+    }
+
+    private static String buildSafeErrorMessage(SQLException e) {
+        String msg = e.getMessage() != null ? e.getMessage().toLowerCase() : "";
+        if (msg.contains("enotfound") || msg.contains("tenant/user")) {
+            return "Unable to locate the configured Supabase database tenant. Please verify DB_URL, DB_USER, and project status.";
+        }
+        if (msg.contains("password authentication failed")) {
+            return "Database authentication failed. Please verify the configured database credentials.";
+        }
+        if (msg.contains("ssl") || msg.contains("certificate")) {
+            return "Secure SSL connection to the database could not be established.";
+        }
+        return "Unable to establish a database connection at this time. Please try again later.";
+    }
+
+    private static String extractHostAndPort(String url) {
+        if (isPlaceholder(url)) {
+            return "unconfigured";
+        }
+        try {
+            String candidate = url.startsWith("jdbc:postgresql://")
+                    ? "postgresql://" + url.substring("jdbc:postgresql://".length())
+                    : url;
+            java.net.URI uri = java.net.URI.create(candidate);
+            String host = uri.getHost();
+            int port = uri.getPort();
+            return (host != null ? host : "unknown") + (port > 0 ? ":" + port : "");
+        } catch (Exception e) {
+            return "unknown";
+        }
     }
 
     private static boolean isConnectionAlive(Connection conn) {
@@ -508,7 +614,7 @@ public class DBConnection {
     }
 
     public static synchronized void triggerPoolWarmup() {
-        if (poolPrewarmed || dbPassword == null || dbPassword.isEmpty() || PLACEHOLDER_PASSWORD.equals(dbPassword)) {
+        if (poolPrewarmed || isPlaceholder(dbUrl) || isPlaceholder(dbUser) || isPlaceholder(dbPassword)) {
             return;
         }
         poolPrewarmed = true;
@@ -555,7 +661,40 @@ public class DBConnection {
      */
     public static boolean isPasswordConfigured() {
         resolveRuntimeCredentials();
-        return dbPassword != null && !dbPassword.isEmpty() && !PLACEHOLDER_PASSWORD.equals(dbPassword);
+        return !isPlaceholder(dbPassword);
+    }
+
+    /**
+     * Checks whether DB_URL, DB_USER, and DB_PASSWORD are all configured with non-placeholder values.
+     */
+    public static boolean isConfigured() {
+        resolveRuntimeCredentials();
+        return !isPlaceholder(dbUrl) && !isPlaceholder(dbUser) && !isPlaceholder(dbPassword);
+    }
+
+    /**
+     * Logs masked database configuration diagnostics at server startup without exposing secrets.
+     */
+    public static void logConfigurationStatus() {
+        resolveRuntimeCredentials();
+        String hostPort = extractHostAndPort(dbUrl);
+        boolean sslEnabled = dbUrl != null && dbUrl.toLowerCase().contains("sslmode=require");
+        String connMode = "Custom PostgreSQL";
+        if (dbUrl != null) {
+            String lower = dbUrl.toLowerCase();
+            if (lower.contains("pooler.supabase.com:6543")) {
+                connMode = "Supabase Transaction Pooler (6543, prepareThreshold=0)";
+            } else if (lower.contains("pooler.supabase.com")) {
+                connMode = "Supabase Session Pooler (IPv4, Recommended)";
+            } else if (lower.contains(".supabase.co")) {
+                connMode = "Supabase Direct Connection (Warning: IPv6-only on standard plans; use Session Pooler on Render)";
+            }
+        }
+        System.out.println("[FitTrack DB] Target=" + hostPort
+                + " | Mode=" + connMode
+                + " | SSL=" + (sslEnabled ? "require" : "default")
+                + " | UserConfigured=" + !isPlaceholder(dbUser)
+                + " | PasswordConfigured=" + !isPlaceholder(dbPassword));
     }
 
     public static String getDbUrl() {

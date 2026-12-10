@@ -1,6 +1,7 @@
 package com.fittrack.servlet;
 
 import com.fittrack.exception.AuthenticationException;
+import com.fittrack.exception.DatabaseException;
 import com.fittrack.exception.ValidationException;
 import com.fittrack.model.User;
 import com.fittrack.service.UserService;
@@ -66,8 +67,19 @@ public class RegisterServlet extends HttpServlet {
             request.setAttribute("email", email);
             request.setAttribute("selectedRole", role);
             request.getRequestDispatcher("/register.jsp").forward(request, response);
+        } catch (DatabaseException e) {
+            System.err.println("[RegisterServlet] Database error during registration: " + e.getMessage());
+            request.setAttribute("errorMessage", "Registration is temporarily unavailable due to a database connection issue. Please try again later.");
+            request.setAttribute("name", name);
+            request.setAttribute("email", email);
+            request.setAttribute("selectedRole", role);
+            request.getRequestDispatcher("/register.jsp").forward(request, response);
         } catch (Exception e) {
-            request.setAttribute("errorMessage", "Registration failed: " + e.getMessage());
+            System.err.println("[RegisterServlet] Unexpected error during registration: " + e.getMessage());
+            request.setAttribute("errorMessage", "Registration could not be completed due to an unexpected error. Please try again.");
+            request.setAttribute("name", name);
+            request.setAttribute("email", email);
+            request.setAttribute("selectedRole", role);
             request.getRequestDispatcher("/register.jsp").forward(request, response);
         }
     }

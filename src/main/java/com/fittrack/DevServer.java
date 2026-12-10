@@ -130,6 +130,7 @@ public class DevServer {
             System.out.println("==================================================================");
 
             tomcat.start();
+            com.fittrack.util.DBConnection.logConfigurationStatus();
             System.out.println(">> FitTrack Dev Server is running on port " + port + "!");
             tomcat.getServer().await();
 

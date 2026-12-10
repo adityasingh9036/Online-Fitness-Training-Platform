@@ -244,20 +244,29 @@ public class FitTrackCoreTest {
 
     @Test
     public void testDatabaseConfigurationFallback() {
-        // Verify default pooler host and username
-        assertTrue(com.fittrack.util.DBConnection.getDbUrl().contains("aws-0-ap-south-1.pooler.supabase.com"),
-                "DB URL must point to Supabase IPv4 Session Pooler by default");
-        assertEquals("postgres.kclihlnwczjifrmakfsp", com.fittrack.util.DBConnection.getDbUser(),
-                "DB User must be postgres.kclihlnwczjifrmakfsp by default");
+        // Verify placeholder detection prevents template values from being treated as valid credentials
+        assertTrue(com.fittrack.util.DBConnection.isPlaceholder("your_database_password_here"));
+        assertTrue(com.fittrack.util.DBConnection.isPlaceholder("postgres.<YOUR_PROJECT_REF>"));
+        assertTrue(com.fittrack.util.DBConnection.isPlaceholder("jdbc:postgresql://<YOUR_SUPABASE_POOLER_HOST>:5432/postgres?sslmode=require"));
+        assertFalse(com.fittrack.util.DBConnection.isPlaceholder("postgres.myprojectref"));
 
-        // Verify that getConnection cleanly rejects unconfigured password without throwing null pointer
-        if (!com.fittrack.util.DBConnection.isPasswordConfigured()) {
-            com.fittrack.exception.DatabaseException ex = assertThrows(
+        // Verify URI normalization: postgres:// -> jdbc:postgresql://, userinfo stripped, sslmode=require enforced
+        String sessionUrl = com.fittrack.util.DBConnection.normalizeJdbcUrl(
+                "postgres://postgres.demo:secret@aws-0-ap-south-1.pooler.supabase.com:5432/postgres");
+        assertEquals("jdbc:postgresql://aws-0-ap-south-1.pooler.supabase.com:5432/postgres?sslmode=require", sessionUrl);
+
+        // Verify Transaction Pooler (:6543) automatically gets prepareThreshold=0 for pure JDBC compatibility
+        String txPoolerUrl = com.fittrack.util.DBConnection.normalizeJdbcUrl(
+                "jdbc:postgresql://aws-0-ap-south-1.pooler.supabase.com:6543/postgres");
+        assertTrue(txPoolerUrl.contains("sslmode=require"), "Supabase URL must enforce sslmode=require");
+        assertTrue(txPoolerUrl.contains("prepareThreshold=0"), "Transaction Pooler (:6543) must disable server-side prepared statements");
+
+        // Verify that getConnection cleanly rejects incomplete configuration
+        if (!com.fittrack.util.DBConnection.isConfigured()) {
+            assertThrows(
                     com.fittrack.exception.DatabaseException.class,
                     com.fittrack.util.DBConnection::getConnection
             );
-            assertTrue(ex.getMessage().contains("password is not configured"),
-                    "Exception message must guide user to configure DB_PASSWORD");
         }
     }
 
