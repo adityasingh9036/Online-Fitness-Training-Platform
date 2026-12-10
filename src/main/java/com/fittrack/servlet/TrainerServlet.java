@@ -173,6 +173,7 @@ public class TrainerServlet extends HttpServlet {
             request.setAttribute("selectedUserId", selectedUserId);
             request.setAttribute("progressLogs", logs);
             request.setAttribute("cachedReport", ProgressReportThread.getCachedReport(selectedUserId));
+            request.setAttribute("chartDataJson", ProgressService.buildChartDataJson(logs));
         }
 
         request.getRequestDispatcher("/trainer/progress.jsp").forward(request, response);

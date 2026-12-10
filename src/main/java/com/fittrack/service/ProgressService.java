@@ -95,4 +95,80 @@ public class ProgressService {
 
         return summary;
     }
+
+    /**
+     * Builds a chronological JSON payload (oldest to newest) for Chart.js
+     * containing date labels, weights (kg), BMI values, and fitness goals.
+     */
+    public static String buildChartDataJson(List<Progress> progressList) {
+        if (progressList == null || progressList.isEmpty()) {
+            return "{\"labels\":[],\"weights\":[],\"bmis\":[],\"goals\":[]}";
+        }
+
+        List<Progress> chronological = new java.util.ArrayList<>(progressList);
+        chronological.sort((a, b) -> {
+            if (a.getRecordDate() != null && b.getRecordDate() != null) {
+                int cmp = a.getRecordDate().compareTo(b.getRecordDate());
+                if (cmp != 0) {
+                    return cmp;
+                }
+            } else if (a.getRecordDate() != null) {
+                return 1;
+            } else if (b.getRecordDate() != null) {
+                return -1;
+            }
+            return Integer.compare(a.getId(), b.getId());
+        });
+
+        StringBuilder labels = new StringBuilder("[");
+        StringBuilder weights = new StringBuilder("[");
+        StringBuilder bmis = new StringBuilder("[");
+        StringBuilder goals = new StringBuilder("[");
+
+        for (int i = 0; i < chronological.size(); i++) {
+            Progress p = chronological.get(i);
+            if (i > 0) {
+                labels.append(',');
+                weights.append(',');
+                bmis.append(',');
+                goals.append(',');
+            }
+            String dateLabel = p.getRecordDate() != null ? p.getRecordDate().toString() : "N/A";
+            labels.append('"').append(escapeJson(dateLabel)).append('"');
+            weights.append(p.getWeight());
+            bmis.append(p.calculateBMI());
+            goals.append('"').append(escapeJson(p.getFitnessGoal() != null ? p.getFitnessGoal() : "")).append('"');
+        }
+
+        labels.append(']');
+        weights.append(']');
+        bmis.append(']');
+        goals.append(']');
+
+        return "{\"labels\":" + labels
+                + ",\"weights\":" + weights
+                + ",\"bmis\":" + bmis
+                + ",\"goals\":" + goals + "}";
+    }
+
+    private static String escapeJson(String value) {
+        if (value == null) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            switch (c) {
+                case '"' -> sb.append("\\\"");
+                case '\\' -> sb.append("\\\\");
+                case '\n' -> sb.append("\\n");
+                case '\r' -> sb.append("\\r");
+                case '\t' -> sb.append("\\t");
+                case '<' -> sb.append("\\u003c");
+                case '>' -> sb.append("\\u003e");
+                default -> sb.append(c);
+            }
+        }
+        return sb.toString();
+    }
 }

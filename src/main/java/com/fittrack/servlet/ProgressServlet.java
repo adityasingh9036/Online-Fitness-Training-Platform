@@ -43,6 +43,7 @@ public class ProgressServlet extends HttpServlet {
         request.setAttribute("progressList", history);
         request.setAttribute("summary", summary);
         request.setAttribute("cachedReport", cachedReport);
+        request.setAttribute("chartDataJson", ProgressService.buildChartDataJson(history));
 
         request.getRequestDispatcher("/user/progress.jsp").forward(request, response);
     }

@@ -6,6 +6,10 @@
     List<Progress> progressLogs = (List<Progress>) request.getAttribute("progressLogs");
     Integer selectedUserId = (Integer) request.getAttribute("selectedUserId");
     String cachedReport = (String) request.getAttribute("cachedReport");
+    String chartDataJson = (String) request.getAttribute("chartDataJson");
+    if (chartDataJson == null || chartDataJson.isEmpty()) {
+        chartDataJson = "{\"labels\":[],\"weights\":[],\"bmis\":[],\"goals\":[]}";
+    }
 %>
 <!DOCTYPE html>
 <html lang="en">
@@ -14,6 +18,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Trainee Progress Review - FitTrack Coach</title>
     <link rel="stylesheet" href="<%= request.getContextPath() %>/css/style.css">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
     <script src="<%= request.getContextPath() %>/js/main.js"></script>
 </head>
 <body>
@@ -83,6 +88,45 @@
                 <div style="background: #090e17; padding: 1.25rem; border-radius: var(--radius-sm); border: 1px solid var(--card-border);">
                     <pre style="color: #a7f3d0; font-family: monospace; font-size: 0.9rem; white-space: pre-wrap;"><%= cachedReport != null ? cachedReport : "Click 'Run Background Analysis Thread' to compute summary report." %></pre>
                 </div>
+            </div>
+
+            <!-- Interactive Trainee Weight & BMI Chart (Review 2 Enhancement) -->
+            <div class="card" style="margin-bottom: 1.5rem;">
+                <div class="card-header" style="flex-wrap: wrap; gap: 0.75rem;">
+                    <div>
+                        <h2 class="card-title">Trainee Weight &amp; BMI Trend</h2>
+                        <span style="font-size: 0.82rem; color: var(--text-muted);">
+                            Visualizing client body transformation over time
+                        </span>
+                    </div>
+                    <% if (progressLogs != null && !progressLogs.isEmpty()) { %>
+                    <div class="progress-chart-toolbar">
+                        <button type="button" class="chart-filter-btn active" data-metric="both">All Metrics</button>
+                        <button type="button" class="chart-filter-btn" data-metric="weight">Weight (kg)</button>
+                        <button type="button" class="chart-filter-btn" data-metric="bmi">BMI</button>
+                    </div>
+                    <% } %>
+                </div>
+
+                <% if (progressLogs == null || progressLogs.isEmpty()) { %>
+                    <p style="color: var(--text-muted); padding: 1rem 0;">
+                        No progress data logged by this trainee yet to render visual trends.
+                    </p>
+                <% } else { %>
+                    <div id="trainerProgressChartContainer" class="chart-canvas-wrapper">
+                        <canvas id="trainerProgressChart"></canvas>
+                    </div>
+                    <script>
+                        document.addEventListener("DOMContentLoaded", function () {
+                            initProgressChart(
+                                "trainerProgressChart",
+                                "trainerProgressChartContainer",
+                                <%= chartDataJson %>,
+                                ".progress-chart-toolbar .chart-filter-btn"
+                            );
+                        });
+                    </script>
+                <% } %>
             </div>
 
             <!-- Historical Progress Table -->

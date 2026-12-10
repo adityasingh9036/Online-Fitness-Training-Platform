@@ -5,6 +5,10 @@
     List<Progress> progressList = (List<Progress>) request.getAttribute("progressList");
     Map<String, Object> summary = (Map<String, Object>) request.getAttribute("summary");
     String cachedReport = (String) request.getAttribute("cachedReport");
+    String chartDataJson = (String) request.getAttribute("chartDataJson");
+    if (chartDataJson == null || chartDataJson.isEmpty()) {
+        chartDataJson = "{\"labels\":[],\"weights\":[],\"bmis\":[],\"goals\":[]}";
+    }
 %>
 <!DOCTYPE html>
 <html lang="en">
@@ -13,6 +17,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>My Progress & Metrics - FitTrack</title>
     <link rel="stylesheet" href="<%= request.getContextPath() %>/css/style.css">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
     <script src="<%= request.getContextPath() %>/js/main.js"></script>
 </head>
 <body>
@@ -103,6 +108,45 @@
             <div style="background: #090e17; padding: 1.25rem; border-radius: var(--radius-sm); border: 1px solid var(--card-border);">
                 <pre style="color: #93c5fd; font-family: monospace; font-size: 0.9rem; white-space: pre-wrap;"><%= cachedReport != null ? cachedReport : "Submit a progress check-in to generate your first automated performance report." %></pre>
             </div>
+        </div>
+
+        <!-- Interactive Weight & BMI Trend Chart (Review 2 Enhancement) -->
+        <div class="card" style="margin-bottom: 1.5rem;">
+            <div class="card-header" style="flex-wrap: wrap; gap: 0.75rem;">
+                <div>
+                    <h2 class="card-title">Weight &amp; BMI Transformation Trends</h2>
+                    <span style="font-size: 0.82rem; color: var(--text-muted);">
+                        Chronological progression across your logged check-ins
+                    </span>
+                </div>
+                <% if (progressList != null && !progressList.isEmpty()) { %>
+                <div class="progress-chart-toolbar">
+                    <button type="button" class="chart-filter-btn active" data-metric="both">All Metrics</button>
+                    <button type="button" class="chart-filter-btn" data-metric="weight">Weight (kg)</button>
+                    <button type="button" class="chart-filter-btn" data-metric="bmi">BMI</button>
+                </div>
+                <% } %>
+            </div>
+
+            <% if (progressList == null || progressList.isEmpty()) { %>
+                <p style="color: var(--text-muted); padding: 1rem 0;">
+                    Record at least one weigh-in below to unlock your interactive Weight &amp; BMI transformation chart.
+                </p>
+            <% } else { %>
+                <div id="userProgressChartContainer" class="chart-canvas-wrapper">
+                    <canvas id="userProgressChart"></canvas>
+                </div>
+                <script>
+                    document.addEventListener("DOMContentLoaded", function () {
+                        initProgressChart(
+                            "userProgressChart",
+                            "userProgressChartContainer",
+                            <%= chartDataJson %>,
+                            ".progress-chart-toolbar .chart-filter-btn"
+                        );
+                    });
+                </script>
+            <% } %>
         </div>
 
         <div style="display: grid; grid-template-columns: 1fr 2fr; gap: 1.5rem;">

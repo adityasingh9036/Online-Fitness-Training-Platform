@@ -350,4 +350,25 @@ public class FitTrackCoreTest {
         assertThrows(ValidationException.class, () -> service.assignPlanToMember(5, -1, 100));
         assertThrows(ValidationException.class, () -> service.assignPlanToMember(-1, 42, 100));
     }
+
+    @Test
+    public void testProgressChartDataJsonGeneration() {
+        // Empty list returns valid empty JSON arrays
+        String emptyJson = ProgressService.buildChartDataJson(java.util.Collections.emptyList());
+        assertEquals("{\"labels\":[],\"weights\":[],\"bmis\":[],\"goals\":[]}", emptyJson);
+
+        // Input sorted newest-first (as returned by ProgressDAO.findByUserId)
+        Progress newer = new Progress(2, 10, 76.0, 180.0, "Waist: 31", "Lean \"Cut\" <2026>", Date.valueOf("2026-10-15"));
+        Progress older = new Progress(1, 10, 80.0, 180.0, "Waist: 33", "Weight Loss", Date.valueOf("2026-10-01"));
+
+        String json = ProgressService.buildChartDataJson(java.util.Arrays.asList(newer, older));
+
+        // Chronological order: older (2026-10-01, 80.0 kg) must appear before newer (2026-10-15, 76.0 kg)
+        assertTrue(json.indexOf("2026-10-01") < json.indexOf("2026-10-15"),
+                "Chart dates must be sorted chronologically from oldest to newest");
+        assertTrue(json.contains("\"weights\":[80.0,76.0]"), "Weights must align chronologically");
+        assertTrue(json.contains("\"bmis\":[24.7,23.5]"), "Calculated BMIs must align chronologically");
+        assertTrue(json.contains("Lean \\\"Cut\\\" \\u003c2026\\u003e"),
+                "Goal strings must be safely JSON-escaped against quotes and angle brackets");
+    }
 }
